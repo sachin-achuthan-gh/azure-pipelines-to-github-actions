@@ -31,7 +31,7 @@ Every Azure step has a counterpart in the same order. Where a GitHub Marketplace
 | `pool: windows-latest` | `runs-on: windows-latest` | Same runner label. |
 | Variables `solution`, `buildPlatform`, `buildConfiguration` | `env` plus a Bash step that finds the single `*.sln` | MSBuild does not expand `**/*.sln`, so Bash resolves it and fails if there is not exactly one. |
 | PowerShell: install .NET 8 with `dotnet-install.ps1` | `actions/setup-dotnet` | **Optimisation.** No custom download script, and NuGet packages are cached by `packages.lock.json`. |
-| PowerShell: install VC++ Redistributable x64 | PowerShell step with the same installer | Exit codes 1638 (already installed) and 3010 (reboot pending) are treated as success. Hosted runners usually have it already. |
+| PowerShell: install VC++ Redistributable x64 | PowerShell step with the same installer | Exit codes 1638 (already installed) and 3010 (reboot pending) are treated as success. The original gives no reason for this step. It is kept for parity, but it is most likely redundant for this pure managed C# sample, because hosted runners usually have the runtime already. |
 | `NuGetToolInstaller@1`, `NuGetCommand@2` restore with `nuget.config` | `dotnet restore --locked-mode --configfile nuget.config` | The .NET SDK bundles NuGet, so no separate tool installer. Locked mode is stricter than the original. |
 | `VSBuild@1` build: `PlatformToolset=v143`, `Any CPU`, `Release`, x64 MSBuild | `microsoft/setup-msbuild` (`msbuild-architecture: x64`), then `msbuild` with the same properties | **Optimisation.** The action finds MSBuild, so no `vswhere` scripting. |
 | `VSBuild@1` publish: `OutputPath=$(Build.ArtifactStagingDirectory)` | `msbuild` with `OutputPath` set to `$RUNNER_TEMP/artifacts` | Same approach as the original. The original passed `PlatformToolset=v1`, which looks like a typo for `v143`, so `v143` is used. |
@@ -54,13 +54,17 @@ Every Azure step has a counterpart in the same order. Where a GitHub Marketplace
 - Resolves the solution file and fails clearly if there is not exactly one.
 - Prepares the staging directory and exports `ARTIFACT_STAGING_DIR` to later steps.
 - Discovers test assemblies with the same include and exclude patterns as the Azure task, and fails if none are found.
+- Locates the `coverlet.collector` folder in the NuGet cache and passes it to VSTest. `dotnet test` does this automatically, but `dotnet vstest` does not, and without it no coverage is collected.
 - Writes the build summary to `$GITHUB_STEP_SUMMARY`.
+
+**Shell choice:** native Windows tools (`msbuild`, the VC++ installer) run in PowerShell, which passes arguments like `/p:Configuration=Release` unchanged. Git Bash on Windows can rewrite arguments that start with `/` as paths. Bash is used for file and text handling such as `find` and the job summary.
 
 **Platform hygiene:** concurrency cancels superseded runs, the token has read-only permissions, actions are pinned to full commit SHAs, and the job has a 20-minute timeout.
 
 ### Known differences from the original
 
-- `dotnet vstest` runs the VSTest engine without installing Visual Studio's `vstest.console.exe` or its `.coverage` collector, so coverage output is Cobertura XML.
+- `dotnet vstest` runs the VSTest engine without installing Visual Studio's `vstest.console.exe` or its `.coverage` collector, so coverage output is Cobertura XML. Use the `darenm/Setup-VSTest` community action and `vstest.console.exe /EnableCodeCoverage` if Visual Studio's format is required.
+- `dotnet restore` replaces `nuget.exe`. For SDK-style projects it is the same NuGet restore, and the .NET SDK already bundles NuGet.
 - GitHub shows no hosted test results page. Download the `test-results-and-coverage` artifact for the TRX and XML files.
 - The staging directory holds MSBuild output for the whole solution, as in the original. It includes the test assembly and its dependencies as well as the API. Publish only the API project for a production artifact.
 - Locked-mode restore and SHA-pinned actions are additions, not part of the original pipeline.
