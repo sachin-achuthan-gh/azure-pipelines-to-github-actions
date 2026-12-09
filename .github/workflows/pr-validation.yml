@@ -1,4 +1,4 @@
-name: PR security validation
+name: PR validation
 
 on:
   pull_request:
