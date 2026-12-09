@@ -1,0 +1,107 @@
+trigger:
+  - none
+
+pr:
+  branches:
+    include:
+      - main
+  drafts: false
+
+pool:
+  vmImage: "windows-latest"
+
+variables:
+  solution: "**/*.sln"
+  buildPlatform: "Any CPU"
+  buildConfiguration: "Release"
+
+steps:
+  - task: PowerShell@2
+    displayName: "Install .NET 8.0 SDK using dotnet-install script"
+    inputs:
+      targetType: "inline"
+      script: |
+        # Download dotnet-install.ps1 script
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri "https://dot.net/v1/dotnet-install.ps1" -OutFile "$env:TEMP\dotnet-install.ps1"
+
+        # Install .NET 8.0 SDK using the host architecture
+        Write-Host "Installing .NET 8.0 SDK..."
+        & "$env:TEMP\dotnet-install.ps1" -Channel 8.0 -InstallDir "${env:ProgramFiles}\dotnet" -Runtime dotnet -Verbose
+        & "$env:TEMP\dotnet-install.ps1" -Channel 8.0 -InstallDir "${env:ProgramFiles}\dotnet" -Verbose
+
+        Write-Host ".NET 8.0 SDK installed successfully"
+
+        # Verify installation
+        $dotnetPath = "${env:ProgramFiles}\dotnet\dotnet.exe"
+        if (Test-Path $dotnetPath) {
+          Write-Host "Installed SDKs:"
+          & $dotnetPath --list-sdks
+          Write-Host "Installed Runtimes:"
+          & $dotnetPath --list-runtimes
+        } else {
+          Write-Error "dotnet.exe not found at $dotnetPath"
+          exit 1
+        }
+
+  - task: PowerShell@2
+    displayName: "Install Visual C++ Redistributables x64"
+    inputs:
+      targetType: "inline"
+      script: |
+        # Download and install VC++ Redistributables
+        $url = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+        $output = "$env:TEMP\vc_redist.x64.exe"
+        Write-Host "Downloading VC++ Redistributable x64..."
+        Invoke-WebRequest -Uri $url -OutFile $output
+        Write-Host "Installing VC++ Redistributable x64..."
+        Start-Process -FilePath $output -Args '/install /quiet /norestart' -Wait
+        Write-Host "VC++ Redistributable x64 installed successfully"
+
+  - task: NuGetToolInstaller@1
+
+  - task: NuGetCommand@2
+    displayName: "Nuget restore"
+    inputs:
+      command: restore
+      restoreSolution: "$(solution)"
+      feedsToUse: "config"
+      nugetConfigPath: nuget.config
+
+  - task: VSBuild@1
+    displayName: "Build solution"
+    inputs:
+      solution: "$(solution)"
+      msbuildArgs: "/p:PlatformToolset=v143"
+      platform: "$(buildPlatform)"
+      configuration: "$(buildConfiguration)"
+      msbuildArchitecture: "x64"
+
+  - task: VSBuild@1
+    displayName: "Publish artifacts"
+    inputs:
+      solution: "$(solution)"
+      msbuildArgs: "/p:OutputPath=$(Build.ArtifactStagingDirectory) /p:PlatformToolset=v1"
+      platform: "$(buildPlatform)"
+      configuration: "$(buildConfiguration)"
+      msbuildArchitecture: "x64"
+
+  - task: VSTest@3
+    displayName: "Run unit tests"
+    inputs:
+      testSelector: "testAssemblies"
+      testAssemblyVer2: |
+        **\*Tests.dll
+        !**\*TestAdapter.dll
+        !**\obj\**
+      searchFolder: "$(Build.ArtifactStagingDirectory)"
+      codeCoverageEnabled: true
+      donotPublishTestResults: false
+      runInParallel: false
+
+  - task: PublishBuildArtifacts@1
+    displayName: "Publish pipeline artifact"
+    inputs:
+      PathtoPublish: "$(Build.ArtifactStagingDirectory)"
+      ArtifactName: "CalculatorApi"
+      publishLocation: "Container"

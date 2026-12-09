@@ -1,0 +1,170 @@
+name: .NET CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-publish:
+    if: github.event.pull_request.draft == false
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      BUILD_PLATFORM: Any CPU
+      BUILD_CONFIGURATION: Release
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install .NET 8.0 SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+
+      - name: Install Visual C++ Redistributables x64
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
+          Write-Host 'Downloading VC++ Redistributable x64...'
+          Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $output
+          Write-Host 'Installing VC++ Redistributable x64...'
+          $process = Start-Process -FilePath $output -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+          # 0 = installed, 1638 = same or newer already installed, 3010 = installed, reboot not required for this job
+          if ($process.ExitCode -notin 0, 1638, 3010) {
+            throw "VC++ Redistributable install failed with exit code $($process.ExitCode)"
+          }
+          Write-Host "VC++ Redistributable x64 ready (exit code $($process.ExitCode))"
+
+      - name: Locate solution file
+        shell: bash
+        run: |
+          mapfile -t solutions < <(find . -name '*.sln' -not -path '*/node_modules/*')
+          if [ "${#solutions[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one .sln file, found ${#solutions[@]}"
+            exit 1
+          fi
+          echo "SOLUTION=${solutions[0]}" >> "$GITHUB_ENV"
+          echo "Using solution: ${solutions[0]}"
+
+      - name: NuGet restore
+        run: dotnet restore "${{ env.SOLUTION }}" --locked-mode --configfile nuget.config
+
+      - name: Set up MSBuild x64
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Build solution
+        shell: pwsh
+        run: >-
+          msbuild "${{ env.SOLUTION }}"
+          /p:PlatformToolset=v143
+          "/p:Platform=${{ env.BUILD_PLATFORM }}"
+          /p:Configuration=${{ env.BUILD_CONFIGURATION }}
+          /m /nologo /verbosity:minimal
+
+      - name: Prepare artifact staging directory
+        shell: bash
+        run: |
+          staging="${RUNNER_TEMP//\\//}/artifacts"
+          mkdir -p "$staging"
+          echo "ARTIFACT_STAGING_DIR=$staging" >> "$GITHUB_ENV"
+          echo "Artifact staging directory: $staging"
+
+      - name: Publish artifacts
+        shell: pwsh
+        run: >-
+          msbuild "${{ env.SOLUTION }}"
+          "/p:OutputPath=${{ env.ARTIFACT_STAGING_DIR }}/"
+          /p:PlatformToolset=v143
+          "/p:Platform=${{ env.BUILD_PLATFORM }}"
+          /p:Configuration=${{ env.BUILD_CONFIGURATION }}
+          /m /nologo /verbosity:minimal
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          artifact_dir="$ARTIFACT_STAGING_DIR"
+          results_dir="${RUNNER_TEMP//\\//}/test-results"
+          mkdir -p "$results_dir"
+
+          # Same selection as the Azure VSTest task: **\*Tests.dll, excluding *TestAdapter.dll and obj
+          mapfile -t test_dlls < <(find "$artifact_dir" -type f -name "*Tests.dll" ! -name "*TestAdapter.dll" ! -path "*/obj/*")
+
+          if [ "${#test_dlls[@]}" -eq 0 ]; then
+            echo "::error::No test assemblies found in $artifact_dir"
+            exit 1
+          fi
+
+          printf 'Found test assembly: %s\n' "${test_dlls[@]}"
+
+          # dotnet test passes the coverlet collector folder to VSTest automatically; dotnet vstest does not
+          nuget_root="$(cygpath -u "${NUGET_PACKAGES:-$USERPROFILE/.nuget/packages}")"
+          coverlet_dir="$(find "$nuget_root/coverlet.collector" -type d -path '*/build/netstandard2.0' 2>/dev/null | sort | tail -n 1)"
+          if [ -z "$coverlet_dir" ]; then
+            echo "::error::coverlet.collector package not found under $nuget_root"
+            exit 1
+          fi
+          coverlet_dir="$(cygpath -m "$coverlet_dir")"
+          echo "Coverage collector: $coverlet_dir"
+
+          dotnet vstest "${test_dlls[@]}" \
+            --TestAdapterPath:"$coverlet_dir" \
+            --Logger:trx \
+            --ResultsDirectory:"$results_dir" \
+            --Collect:"XPlat Code Coverage"
+
+          if [ -z "$(find "$results_dir" -name 'coverage.cobertura.xml' -print -quit)" ]; then
+            echo "::warning::No coverage.cobertura.xml was produced"
+          fi
+
+      - name: Upload test results and coverage artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-results-and-coverage
+          path: ${{ runner.temp }}/test-results
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Publish pipeline artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CalculatorApi
+          path: ${{ env.ARTIFACT_STAGING_DIR }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Generate build summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          {
+            echo "## Build Summary"
+            echo ""
+            echo "| Setting | Value |"
+            echo "|---------|-------|"
+            echo "| Solution | ${{ env.SOLUTION }} |"
+            echo "| Configuration | ${{ env.BUILD_CONFIGURATION }} |"
+            echo "| Platform | ${{ env.BUILD_PLATFORM }} |"
+            echo "| MSBuild | x64, PlatformToolset v143 |"
+            echo "| Runner | ${{ runner.os }} (windows-latest) |"
+            echo ""
+            echo "### Artifacts"
+            echo "- **CalculatorApi** - staged build output"
+            echo "- **test-results-and-coverage** - TRX results and Cobertura coverage"
+          } >> "$GITHUB_STEP_SUMMARY"
+
