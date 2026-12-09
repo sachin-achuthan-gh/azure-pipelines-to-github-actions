@@ -127,7 +127,7 @@ jobs:
             --ResultsDirectory:"$results_dir" \
             --Collect:"XPlat Code Coverage"
 
-          if ! find "$results_dir" -name 'coverage.cobertura.xml' | grep -q .; then
+          if [ -z "$(find "$results_dir" -name 'coverage.cobertura.xml' -print -quit)" ]; then
             echo "::warning::No coverage.cobertura.xml was produced"
           fi
 

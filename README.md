@@ -69,9 +69,9 @@ Every Azure step has a counterpart in the same order. Where a GitHub Marketplace
 - The staging directory holds MSBuild output for the whole solution, as in the original. It includes the test assembly and its dependencies as well as the API. Publish only the API project for a production artifact.
 - Locked-mode restore and SHA-pinned actions are additions, not part of the original pipeline.
 
-## Pull request security validation
+## Pull request security and quality validation
 
-[PR security validation](.github/workflows/pr-validation.yml) runs for PRs targeting `main`, including drafts, alongside the existing .NET CI workflow. It runs independent jobs so a failure in one scan does not hide the others:
+[PR validation](.github/workflows/pr-validation.yml) runs for PRs targeting `main`, including drafts, alongside the existing .NET CI workflow. It runs independent jobs so a failure in one check does not hide the others:
 
 | Check | Coverage and failure policy |
 | --- | --- |
@@ -79,13 +79,15 @@ Every Azure step has a counterpart in the same order. Where a GitHub Marketplace
 | Dependency review | Reviews dependency changes in the PR and fails on known vulnerabilities of any severity in runtime, development, or unknown scopes. It requires the GitHub dependency graph. This is not a license-policy gate: no allowlist or denylist is configured. |
 | NuGet vulnerability audit | Forces a locked restore and audits direct and transitive packages, including existing dependencies, against NuGet advisories. Vulnerabilities at any severity and errors retrieving advisory data fail the job. The .NET 8 SDK audits the configured NuGet package source; it does not support the newer separate `auditSources` configuration. |
 | Secret scan | Runs a SHA-256-verified Gitleaks binary over PR commit history and the checked-out files, failing if it detects a potential secret. Output is redacted; no findings artifact or PR comment is published. A secret added and subsequently removed can still be present in Git history: rotate any real leaked credential. |
+| Workflow lint (actionlint) | Runs a SHA-256-verified `actionlint` binary over `.github/workflows`. It catches YAML errors, invalid expression contexts and ShellCheck problems in `run` scripts before they fail on the runner. |
+| Code format (dotnet format) | Runs a locked restore, then `dotnet format --verify-no-changes`. It fails if the C# code is not formatted as `dotnet format` would produce. Fix it locally with `dotnet format Calculator.sln`. |
 
-CodeQL also runs on pushes to `main` to establish and refresh a baseline for PR comparisons. Dependency review, NuGet audit, and secret scanning run only on PRs, and manual dispatch is disabled. A C# baseline may be unavailable for the first PR; inspect the full CodeQL results rather than relying solely on new-alert comparisons. The baseline becomes available after a successful scan on `main`.
+CodeQL also runs on pushes to `main` to establish and refresh a baseline for PR comparisons. The other checks run only on PRs, and manual dispatch is disabled. A C# baseline may be unavailable for the first PR; inspect the full CodeQL results rather than relying solely on new-alert comparisons. The baseline becomes available after a successful scan on `main`.
 
 ### Repository setup and merge protection
 
 1. Enable GitHub Actions and the dependency graph in repository settings. CodeQL and dependency review are available for this public repository; private repositories may require GitHub security licensing. If CodeQL default setup is already enabled, switch to **advanced** setup so this workflow can upload its analysis.
-2. Open a PR to `main` and review its **Checks** and **Security** results. After the checks appear, configure a branch protection rule or ruleset for `main` to require `build-test-publish`, `CodeQL (C#)`, `Dependency review`, `NuGet vulnerability audit`, and `Secret scan`. Configure the code-scanning results check or code-scanning protection rule separately to block the alert severities appropriate for the project; a successful CodeQL analysis job alone does not mean there are no alerts.
+2. Open a PR to `main` and review its **Checks** and **Security** results. After the checks appear, configure a branch protection rule or ruleset for `main` to require `build-test-publish`, `CodeQL (C#)`, `Dependency review`, `NuGet vulnerability audit`, `Secret scan`, `Workflow lint (actionlint)`, and `Code format (dotnet format)`. Configure the code-scanning results check or code-scanning protection rule separately to block the alert severities appropriate for the project; a successful CodeQL analysis job alone does not mean there are no alerts.
 3. Protect workflow files and security configuration through required reviews and restricted bypass permissions. Enable GitHub secret scanning and push protection where available as additional safeguards.
 
 These are automated checks, not a guarantee of security: they depend on scanner rules, advisory databases, GitHub configuration, and review. They do not replace threat modeling, dependency/license review, runtime testing, or keeping the unsupported .NET 8 runtime updated to a supported version. Updates to pinned actions and the Gitleaks version and checksum should be reviewed regularly.
@@ -134,7 +136,7 @@ Use a different port if 5050 is taken.
 
 ```text
 .github/workflows/ci.yml             Migrated Azure pipeline (build, test, publish)
-.github/workflows/pr-validation.yml  Security checks on pull requests
+.github/workflows/pr-validation.yml  Security and quality checks on pull requests
 src/CalculatorApi/                   ASP.NET Core 8 minimal API
 tests/CalculatorApi.Tests/           xUnit tests
 Calculator.sln, nuget.config         Solution and NuGet configuration
