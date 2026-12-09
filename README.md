@@ -38,7 +38,7 @@ Every Azure step has a counterpart in the same order. Where a GitHub Marketplace
 | `VSTest@3`: `**\*Tests.dll`, excluding `*TestAdapter.dll` and `obj`, searched in the staging directory; coverage on; not parallel | Bash `find` with the same patterns, then `dotnet vstest` with the coverlet collector and the TRX logger | Same VSTest engine, same input folder, not parallel by default. Coverage is Cobertura XML from `coverlet.collector` (already in the test project) rather than Visual Studio's `.coverage` format. |
 | `PublishBuildArtifacts@1`, artifact `CalculatorApi` | `actions/upload-artifact`, artifact `CalculatorApi` | Test results are uploaded as a separate artifact because GitHub has no equivalent of Azure's Tests tab. |
 
-### Optimisations (extra credit)
+### Optimisations
 
 **GitHub Marketplace Actions**
 
