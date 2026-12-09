@@ -110,11 +110,26 @@ jobs:
           fi
 
           printf 'Found test assembly: %s\n' "${test_dlls[@]}"
+
+          # dotnet test passes the coverlet collector folder to VSTest automatically; dotnet vstest does not
+          nuget_root="$(cygpath -u "${NUGET_PACKAGES:-$USERPROFILE/.nuget/packages}")"
+          coverlet_dir="$(find "$nuget_root/coverlet.collector" -type d -path '*/build/netstandard2.0' 2>/dev/null | sort | tail -n 1)"
+          if [ -z "$coverlet_dir" ]; then
+            echo "::error::coverlet.collector package not found under $nuget_root"
+            exit 1
+          fi
+          coverlet_dir="$(cygpath -m "$coverlet_dir")"
+          echo "Coverage collector: $coverlet_dir"
+
           dotnet vstest "${test_dlls[@]}" \
-            --TestAdapterPath:"$artifact_dir" \
+            --TestAdapterPath:"$coverlet_dir" \
             --Logger:trx \
             --ResultsDirectory:"$results_dir" \
             --Collect:"XPlat Code Coverage"
+
+          if ! find "$results_dir" -name 'coverage.cobertura.xml' | grep -q .; then
+            echo "::warning::No coverage.cobertura.xml was produced"
+          fi
 
       - name: Upload test results and coverage artifacts
         if: ${{ !cancelled() }}
