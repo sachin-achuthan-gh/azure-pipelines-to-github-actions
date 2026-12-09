@@ -1,6 +1,6 @@
 # Azure Pipelines to GitHub Actions: .NET case study
 
-This repository migrates the supplied Azure Pipelines configuration to [GitHub Actions](.github/workflows/ci.yml). It includes a small .NET calculator API and unit tests so the pipeline can be exercised without the original application.
+This repository migrates the supplied [Azure Pipelines configuration](azure-pipelines/case-study-platform-engineer.yml) to [GitHub Actions](.github/workflows/ci.yml). It includes a small .NET calculator API and unit tests so the pipeline can be exercised without the original application.
 
 > **Support note:** .NET 8 reached end of support on 10 November 2026. It is retained here to match the supplied pipeline, not as a recommendation for a new production service. For production, retarget and validate on a supported LTS version such as .NET 10. See the [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy).
 
@@ -136,6 +136,7 @@ Use a different port if 5050 is taken.
 
 ```text
 .github/workflows/ci.yml             Migrated Azure pipeline (build, test, publish)
+azure-pipelines/                     Original Azure Pipelines definition, kept for reference (not executed here)
 .github/workflows/pr-validation.yml  Security and quality checks on pull requests
 src/CalculatorApi/                   ASP.NET Core 8 minimal API
 tests/CalculatorApi.Tests/           xUnit tests
